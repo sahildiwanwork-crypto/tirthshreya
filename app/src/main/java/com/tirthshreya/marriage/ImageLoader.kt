@@ -18,19 +18,20 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 object ImageLoader {
-    private const val MAX_DISK_BYTES = 150L * 1024L * 1024L // 150 MB
-    private const val TARGET_MAX_DIMENSION = 1920
+    private const val MAX_DISK_BYTES = 250L * 1024L * 1024L // 250 MB for smooth 8,558 browsing
+    const val MAX_DIM_THUMB = 512
+    const val MAX_DIM_FULL = 1920
     private const val CONNECT_TIMEOUT_MS = 15000
     private const val READ_TIMEOUT_MS = 25000
     private const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val executor = Executors.newFixedThreadPool(4)
+    private val executor = Executors.newFixedThreadPool(6)
     private val inFlight = ConcurrentHashMap<String, MutableList<(Bitmap?) -> Unit>>()
 
     private val maxMemoryKb = (Runtime.getRuntime().maxMemory() / 1024L).toInt()
-    private val cacheSizeKb = (maxMemoryKb / 4).coerceAtLeast(16 * 1024)
+    private val cacheSizeKb = (maxMemoryKb / 4).coerceAtLeast(24 * 1024)
 
     private val memoryCache = object : LruCache<String, Bitmap>(cacheSizeKb) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
@@ -48,44 +49,56 @@ object ImageLoader {
         }
     }
 
-    fun getCachedBitmap(url: String): Bitmap? = memoryCache.get(url)
+    private fun memKey(url: String, maxDim: Int): String = "$maxDim|$url"
+
+    fun getCachedBitmap(url: String, maxDim: Int = MAX_DIM_FULL): Bitmap? {
+        val exact = memoryCache.get(memKey(url, maxDim))
+        if (exact != null && !exact.isRecycled) return exact
+        if (maxDim == MAX_DIM_THUMB) {
+            val larger = memoryCache.get(memKey(url, MAX_DIM_FULL))
+            if (larger != null && !larger.isRecycled) return larger
+        }
+        return null
+    }
 
     fun load(
         context: Context,
         url: String,
+        maxDim: Int = MAX_DIM_FULL,
         callback: (Bitmap?) -> Unit
     ) {
         init(context)
-        val cached = memoryCache.get(url)
+        val key = memKey(url, maxDim)
+        val cached = memoryCache.get(key)
         if (cached != null && !cached.isRecycled) {
             mainHandler.post { callback(cached) }
             return
         }
 
-        val existing = inFlight[url]
+        val existing = inFlight[key]
         if (existing != null) {
             synchronized(existing) { existing.add(callback) }
             return
         }
 
         val listeners = mutableListOf(callback)
-        if (inFlight.putIfAbsent(url, listeners) != null) {
-            inFlight[url]?.let { list -> synchronized(list) { list.add(callback) } }
+        if (inFlight.putIfAbsent(key, listeners) != null) {
+            inFlight[key]?.let { list -> synchronized(list) { list.add(callback) } }
             return
         }
 
         executor.execute {
             val bitmap = try {
-                fetchAndDecode(url)
+                fetchAndDecode(url, maxDim)
             } catch (_: Exception) {
                 null
             }
 
             if (bitmap != null) {
-                memoryCache.put(url, bitmap)
+                memoryCache.put(key, bitmap)
             }
 
-            val pending = inFlight.remove(url)
+            val pending = inFlight.remove(key)
             mainHandler.post {
                 pending?.let { list ->
                     val copy = synchronized(list) { list.toList() }
@@ -95,11 +108,12 @@ object ImageLoader {
         }
     }
 
-    fun prefetch(context: Context, url: String) {
+    fun prefetch(context: Context, url: String, maxDim: Int = MAX_DIM_FULL) {
         if (url.isBlank()) return
         init(context)
-        if (memoryCache.get(url) != null || inFlight.containsKey(url)) return
-        load(context, url) { }
+        val key = memKey(url, maxDim)
+        if (memoryCache.get(key) != null || inFlight.containsKey(key)) return
+        load(context, url, maxDim) { }
     }
 
     fun getOrDownloadDiskFile(context: Context, url: String): File? {
@@ -120,7 +134,7 @@ object ImageLoader {
         }
     }
 
-    private fun fetchAndDecode(url: String): Bitmap? {
+    private fun fetchAndDecode(url: String, maxDim: Int): Bitmap? {
         val dir = diskCacheDir
         val diskFile = dir?.let { File(it, sha256(url)) }
 
@@ -146,7 +160,7 @@ object ImageLoader {
         }
 
         if (bytes == null || bytes.isEmpty()) return null
-        return decodeSampledWithExif(bytes, TARGET_MAX_DIMENSION)
+        return decodeSampledWithExif(bytes, maxDim)
     }
 
     fun downloadBytes(initialUrl: String): ByteArray? {
@@ -193,7 +207,7 @@ object ImageLoader {
 
         val decodeOpts = BitmapFactory.Options().apply {
             inSampleSize = sample
-            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inPreferredConfig = if (maxDim <= MAX_DIM_THUMB) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
         }
         val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return null
 

@@ -20,12 +20,20 @@ import androidx.viewpager2.widget.ViewPager2
 
 class GalleryViewerDialog(
     context: Context,
-    private val photos: List<PhotoItem>,
-    private val startIndex: Int
+    initialPhotos: List<PhotoItem>,
+    private val startIndex: Int,
+    private val totalCountOverride: Int = initialPhotos.size,
+    private val onNeedMore: ((currentCount: Int, callback: (List<PhotoItem>, Int) -> Unit) -> Unit)? = null
 ) : Dialog(context, R.style.Theme_TirthShreya_GalleryViewer) {
+
+    private val photos = initialPhotos.toMutableList()
+    private var totalCount = maxOf(totalCountOverride, photos.size)
+    private var isLoadingMore = false
+    private var noMoreData = false
 
     private lateinit var viewerRoot: FrameLayout
     private lateinit var viewPager: ViewPager2
+    private lateinit var adapter: GalleryAdapter
     private lateinit var topBar: LinearLayout
     private lateinit var bottomBar: LinearLayout
     private lateinit var tvCounter: TextView
@@ -56,7 +64,6 @@ class GalleryViewerDialog(
         tvAlbum = findViewById(R.id.tvAlbum)
         tvFileName = findViewById(R.id.tvFileName)
 
-        // Respect system bars / notch insets
         ViewCompat.setOnApplyWindowInsetsListener(viewerRoot) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             val padH = (12 * context.resources.displayMetrics.density).toInt()
@@ -86,7 +93,8 @@ class GalleryViewerDialog(
             MediaSaver.sharePhoto(context, item)
         }
 
-        viewPager.adapter = GalleryAdapter()
+        adapter = GalleryAdapter()
+        viewPager.adapter = adapter
         viewPager.offscreenPageLimit = 2
         viewPager.setCurrentItem(currentIndex, false)
         viewPager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
@@ -94,16 +102,42 @@ class GalleryViewerDialog(
                 currentIndex = position
                 updateHeader(position)
                 prefetchNeighbors(position)
+                maybeLoadMore(position)
             }
         })
 
         updateHeader(currentIndex)
         prefetchNeighbors(currentIndex)
+        maybeLoadMore(currentIndex)
+    }
+
+    private fun maybeLoadMore(position: Int) {
+        val loader = onNeedMore ?: return
+        if (isLoadingMore || noMoreData) return
+        if (photos.size >= totalCount && totalCount > 0) return
+        if (position < photos.size - 20) return
+
+        isLoadingMore = true
+        loader(photos.size) { newItems, serverTotal ->
+            isLoadingMore = false
+            if (serverTotal > 0) totalCount = maxOf(serverTotal, photos.size)
+            if (newItems.isEmpty()) {
+                noMoreData = true
+                updateHeader(currentIndex)
+                return@loader
+            }
+            val startInsert = photos.size
+            photos.addAll(newItems)
+            adapter.notifyItemRangeInserted(startInsert, newItems.size)
+            if (photos.size >= totalCount) noMoreData = true
+            updateHeader(currentIndex)
+        }
     }
 
     private fun updateHeader(position: Int) {
         val item = photos.getOrNull(position) ?: return
-        tvCounter.text = "${position + 1} / ${photos.size}"
+        val displayTotal = maxOf(totalCount, photos.size)
+        tvCounter.text = "${position + 1} / $displayTotal"
         tvFileName.text = item.fileName
         if (item.albumName.isNotBlank()) {
             tvAlbum.visibility = View.VISIBLE
@@ -115,7 +149,9 @@ class GalleryViewerDialog(
 
     private fun prefetchNeighbors(position: Int) {
         listOf(position + 1, position - 1, position + 2).forEach { idx ->
-            photos.getOrNull(idx)?.let { ImageLoader.prefetch(context, it.previewUrl) }
+            photos.getOrNull(idx)?.let {
+                ImageLoader.prefetch(context, it.previewUrl, ImageLoader.MAX_DIM_FULL)
+            }
         }
     }
 
@@ -160,8 +196,9 @@ class GalleryViewerDialog(
 
         override fun onBindViewHolder(holder: PageHolder, position: Int) {
             val item = photos[position]
+            val rot = rotations[position] ?: 0f
             holder.imageView.tag = item.previewUrl
-            holder.imageView.setExtraRotation(rotations[position] ?: 0f)
+            holder.imageView.setExtraRotation(rot)
             holder.imageView.resetZoomAndPosition()
             holder.errorView.visibility = View.GONE
 
@@ -178,25 +215,34 @@ class GalleryViewerDialog(
             }
 
             fun loadImage() {
-                val cached = ImageLoader.getCachedBitmap(item.previewUrl)
-                if (cached != null && !cached.isRecycled) {
+                val cachedFull = ImageLoader.getCachedBitmap(item.previewUrl, ImageLoader.MAX_DIM_FULL)
+                if (cachedFull != null && !cachedFull.isRecycled) {
                     holder.spinner.visibility = View.GONE
                     holder.errorView.visibility = View.GONE
-                    holder.imageView.setImageBitmap(cached)
+                    holder.imageView.setImageBitmap(cachedFull)
                     holder.imageView.setExtraRotation(rotations[position] ?: 0f)
                     return
                 }
-                holder.imageView.setImageDrawable(null)
+
+                // Instant preview from cached thumbnail while full w1600 loads
+                val cachedThumb = ImageLoader.getCachedBitmap(item.thumbUrl, ImageLoader.MAX_DIM_THUMB)
+                if (cachedThumb != null && !cachedThumb.isRecycled) {
+                    holder.imageView.setImageBitmap(cachedThumb)
+                    holder.imageView.setExtraRotation(rotations[position] ?: 0f)
+                } else {
+                    holder.imageView.setImageDrawable(null)
+                }
+
                 holder.spinner.visibility = View.VISIBLE
                 holder.errorView.visibility = View.GONE
 
-                ImageLoader.load(context, item.previewUrl) { bitmap ->
+                ImageLoader.load(context, item.previewUrl, ImageLoader.MAX_DIM_FULL) { bitmap ->
                     if (holder.imageView.tag != item.previewUrl) return@load
                     holder.spinner.visibility = View.GONE
                     if (bitmap != null && !bitmap.isRecycled) {
                         holder.imageView.setImageBitmap(bitmap)
                         holder.imageView.setExtraRotation(rotations[position] ?: 0f)
-                    } else {
+                    } else if (cachedThumb == null) {
                         holder.errorView.visibility = View.VISIBLE
                     }
                 }

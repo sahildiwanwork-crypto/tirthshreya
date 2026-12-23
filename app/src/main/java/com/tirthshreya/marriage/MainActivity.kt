@@ -31,6 +31,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import org.json.JSONArray
+import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
@@ -45,8 +46,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var splashStatusText: TextView
     private lateinit var offlineOverlay: LinearLayout
     private lateinit var offlineMessage: TextView
+    private lateinit var btnFastGallery: LinearLayout
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val jsonExecutor = Executors.newSingleThreadExecutor()
     private var pendingPermissionRequest: PermissionRequest? = null
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var galleryDialog: GalleryViewerDialog? = null
@@ -108,11 +111,16 @@ class MainActivity : AppCompatActivity() {
         splashStatusText = findViewById(R.id.splashStatusText)
         offlineOverlay = findViewById(R.id.offlineOverlay)
         offlineMessage = findViewById(R.id.offlineMessage)
+        btnFastGallery = findViewById(R.id.btnFastGallery)
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
+        }
+
+        btnFastGallery.setOnClickListener {
+            openNativeAllGallery(PhotoApiClient.DEFAULT_EVENT_ID, "ALL")
         }
 
         findViewById<TextView>(R.id.retryButton).setOnClickListener {
@@ -134,6 +142,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun openNativeAllGallery(eventId: String, album: String) {
+        val intent = Intent(this, NativeGalleryActivity::class.java).apply {
+            putExtra(NativeGalleryActivity.EXTRA_EVENT_ID, eventId.ifBlank { PhotoApiClient.DEFAULT_EVENT_ID })
+            putExtra(NativeGalleryActivity.EXTRA_INITIAL_ALBUM, album.ifBlank { "ALL" })
+        }
+        startActivity(intent)
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun configureWebView() {
         CookieManager.getInstance().apply {
@@ -151,7 +167,6 @@ class MainActivity : AppCompatActivity() {
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
-                databaseEnabled = true
                 cacheMode = WebSettings.LOAD_DEFAULT
                 mediaPlaybackRequiresUserGesture = false
                 loadWithOverviewMode = true
@@ -186,6 +201,7 @@ class MainActivity : AppCompatActivity() {
                         offlineOverlay.visibility = View.GONE
                         injectEnhancements(view)
                         hideSplash()
+                        btnFastGallery.visibility = View.VISIBLE
                     }
                 }
 
@@ -196,7 +212,6 @@ class MainActivity : AppCompatActivity() {
                     val uri = request?.url ?: return false
                     val host = uri.host ?: return false
 
-                    // Intercept direct download links straight into Phone Gallery
                     if (uri.path?.contains("/api/v1/drive/download/") == true) {
                         val fileName = uri.getQueryParameter("name")
                             ?: "TS_${System.currentTimeMillis()}.jpg"
@@ -225,6 +240,7 @@ class MainActivity : AppCompatActivity() {
                     if (request?.isForMainFrame == true) {
                         mainFrameFailed = true
                         hideSplash()
+                        btnFastGallery.visibility = View.GONE
                         offlineMessage.text = getString(R.string.offline_desc)
                         offlineOverlay.visibility = View.VISIBLE
                     }
@@ -299,7 +315,6 @@ class MainActivity : AppCompatActivity() {
                     return
                 }
 
-                // Close web camera or lightbox first if open
                 webView.evaluateJavascript(
                     """
                     (function(){
@@ -338,6 +353,7 @@ class MainActivity : AppCompatActivity() {
         splashStatusText.text = getString(R.string.loading_default)
         splashOverlay.alpha = 1f
         splashOverlay.visibility = View.VISIBLE
+        btnFastGallery.visibility = View.GONE
         mainHandler.postDelayed(wakeupHintRunnable, WAKEUP_HINT_DELAY_MS)
     }
 
@@ -358,10 +374,10 @@ class MainActivity : AppCompatActivity() {
               if (window.__tsAppEnhanced) return;
               window.__tsAppEnhanced = true;
 
-              // 1. Unlock smooth scrolling & reduce GPU blur overhead on long photo lists
+              // 1. Reduce GPU blur overhead & add content-visibility for smooth scrolling
               var style = document.createElement('style');
               style.textContent = [
-                'html, body { -webkit-tap-highlight-color: transparent; overscroll-behavior-y: contain; }',
+                'html, body { -webkit-tap-highlight-color: transparent; overscroll-behavior-y: contain; padding-bottom: 72px !important; }',
                 '.card { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; background: rgba(20, 23, 36, 0.92) !important; }',
                 '.photo-card { content-visibility: auto; contain-intrinsic-size: 230px; will-change: auto; transform: translateZ(0); }',
                 '.photo-wrap img { transition: opacity 0.2s ease; }',
@@ -369,7 +385,6 @@ class MainActivity : AppCompatActivity() {
               ].join('\n');
               document.head.appendChild(style);
 
-              // 2. Allow pinch-to-zoom smoothly inside the web page too
               var vp = document.querySelector('meta[name="viewport"]');
               if (vp) {
                 vp.setAttribute('content', 'width=device-width, initial-scale=1.0, user-scalable=yes');
@@ -378,6 +393,59 @@ class MainActivity : AppCompatActivity() {
               function absUrl(u) {
                 try { return new URL(u, window.location.href).href; }
                 catch (e) { return u || ''; }
+              }
+
+              function toThumb(u) {
+                if (u && u.indexOf('drive.google.com/thumbnail') !== -1 && u.indexOf('sz=w1600') !== -1) {
+                  return u.replace('sz=w1600', 'sz=w400');
+                }
+                return u;
+              }
+
+              // 2. Optimize small card thumbnails (w400 = 10x faster!) while keeping w1600 for fullscreen
+              function optimizeThumbs() {
+                var imgs = document.querySelectorAll('#gallery .photo-card .photo-wrap img');
+                for (var i = 0; i < imgs.length; i++) {
+                  var im = imgs[i];
+                  if (im.dataset.tsOptimized) continue;
+                  im.dataset.tsOptimized = '1';
+                  var raw = im.getAttribute('src') || '';
+                  if (raw.indexOf('sz=w1600') !== -1) {
+                    im.dataset.tsFull = raw;
+                    im.setAttribute('src', toThumb(raw));
+                  }
+                }
+              }
+
+              // 3. Auto-load next batch seamlessly when scrolling near Load More button
+              var autoLoadLocked = false;
+              function setupAutoLoad() {
+                var btn = document.getElementById('loadMoreBtn');
+                if (!btn || btn.dataset.tsObserved || !('IntersectionObserver' in window)) return;
+                btn.dataset.tsObserved = '1';
+                var io = new IntersectionObserver(function(entries) {
+                  for (var i = 0; i < entries.length; i++) {
+                    if (entries[i].isIntersecting && !autoLoadLocked && !btn.disabled && btn.offsetParent !== null) {
+                      autoLoadLocked = true;
+                      btn.click();
+                      setTimeout(function() { autoLoadLocked = false; }, 1200);
+                    }
+                  }
+                }, { rootMargin: '400px 0px' });
+                io.observe(btn);
+              }
+
+              var mo = new MutationObserver(function() {
+                optimizeThumbs();
+                setupAutoLoad();
+              });
+              mo.observe(document.body, { childList: true, subtree: true });
+              optimizeThumbs();
+              setupAutoLoad();
+
+              function getActiveEventId() {
+                var sel = document.querySelector('select');
+                return (sel && sel.value) ? sel.value : 'wedding_2026';
               }
 
               function collectGalleryItems(fallbackPreview, fallbackDownload, fallbackName) {
@@ -391,10 +459,11 @@ class MainActivity : AppCompatActivity() {
                   var img = card.querySelector('.photo-wrap img') || card.querySelector('img');
                   var dl = card.querySelector('a[href*="/download/"]') || card.querySelector('a[download]');
                   var tag = card.querySelector('.album-tag');
-                  var pUrl = img ? absUrl(img.currentSrc || img.getAttribute('src') || '') : '';
+                  var rawSrc = img ? (img.dataset.tsFull || img.getAttribute('src') || img.getAttribute('data-src') || img.currentSrc || '') : '';
+                  var pUrl = rawSrc ? absUrl(rawSrc) : '';
                   var dUrl = dl ? absUrl(dl.getAttribute('href') || '') : pUrl;
                   var name = (dl && dl.getAttribute('download')) || (img && img.getAttribute('alt')) || ('photo_' + (i + 1) + '.jpg');
-                  var album = tag ? (tag.getAttribute('title') || tag.textContent || '').trim() : '';
+                  var album = tag ? (tag.getAttribute('title') || tag.textContent || '') : '';
 
                   if (!pUrl) continue;
                   items.push({ previewUrl: pUrl, downloadUrl: dUrl, fileName: name, albumName: album });
@@ -408,7 +477,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (matchedIdx === -1 && fp) {
                   for (var k = 0; k < items.length; k++) {
-                    if (items[k].previewUrl === fp) { matchedIdx = k; break; }
+                    if (items[k].previewUrl === fp || toThumb(items[k].previewUrl) === fp) { matchedIdx = k; break; }
                   }
                 }
                 if (matchedIdx === -1 && fallbackName) {
@@ -429,13 +498,39 @@ class MainActivity : AppCompatActivity() {
                 return { items: items, index: matchedIdx >= 0 ? matchedIdx : 0 };
               }
 
-              // 3. Override openLightbox to launch silky-smooth native ViewPager2 swipe & pinch viewer
+              // Detect whether we're browsing All Photos (enable full 8,558 pagination in native viewer)
+              function detectPaginationInfo() {
+                var btn = document.getElementById('loadMoreBtn');
+                if (!btn) return { paginate: false, eventId: getActiveEventId(), album: 'ALL', total: 0 };
+                var titleEl = document.querySelector('#galleryCard h2, .gallery-title, h2');
+                var totalMatch = document.body.innerText.match(/All Photos\s*\((\d+)\)/i);
+                var total = totalMatch ? parseInt(totalMatch[1], 10) : 0;
+                var activePill = document.querySelector('#albumFilters .filter-pill.active');
+                var rawAlbum = activePill ? (activePill.dataset.album || activePill.textContent || '') : 'ALL';
+                if (rawAlbum === 'All Folders' || !rawAlbum) rawAlbum = 'ALL';
+                return {
+                  paginate: true,
+                  eventId: getActiveEventId(),
+                  album: rawAlbum,
+                  total: total
+                };
+              }
+
+              // 4. Override openLightbox -> native ViewPager2 swipe & pinch viewer (with full 8,558 auto-pagination!)
               var origOpenLightbox = window.openLightbox;
               window.openLightbox = function(previewUrl, downloadUrl, fileName) {
-                if (window.AndroidBridge && typeof window.AndroidBridge.openGallery === 'function') {
+                if (window.AndroidBridge && typeof window.AndroidBridge.openGalleryWithPaging === 'function') {
                   var payload = collectGalleryItems(previewUrl, downloadUrl, fileName);
+                  var meta = detectPaginationInfo();
                   if (payload.items.length > 0) {
-                    window.AndroidBridge.openGallery(JSON.stringify(payload.items), payload.index);
+                    window.AndroidBridge.openGalleryWithPaging(
+                      JSON.stringify(payload.items),
+                      payload.index,
+                      meta.paginate,
+                      meta.eventId,
+                      meta.album,
+                      meta.total
+                    );
                     return;
                   }
                 }
@@ -444,7 +539,7 @@ class MainActivity : AppCompatActivity() {
                 }
               };
 
-              // 4. Intercept Save links so photos go straight to Phone Gallery (Pictures/TirthShreya)
+              // 5. Route "Save" links directly to Phone Gallery (Pictures/TirthShreya)
               document.addEventListener('click', function(e) {
                 var a = e.target.closest && e.target.closest('a[href*="/api/v1/drive/download/"], a[download]');
                 if (!a) return;
@@ -464,8 +559,16 @@ class MainActivity : AppCompatActivity() {
 
     inner class AndroidBridge {
         @JavascriptInterface
-        fun openGallery(itemsJson: String, startIndex: Int) {
-            mainHandler.post {
+        fun openGalleryWithPaging(
+            itemsJson: String,
+            startIndex: Int,
+            paginate: Boolean,
+            eventId: String,
+            album: String,
+            totalHint: Int
+        ) {
+            // Parse potentially large JSON off the UI thread
+            jsonExecutor.execute {
                 try {
                     val arr = JSONArray(itemsJson)
                     val list = ArrayList<PhotoItem>(arr.length())
@@ -474,25 +577,68 @@ class MainActivity : AppCompatActivity() {
                         val preview = obj.optString("previewUrl")
                         val download = obj.optString("downloadUrl").ifBlank { preview }
                         val fileName = obj.optString("fileName").ifBlank { "TS_${i + 1}.jpg" }
-                        val album = obj.optString("albumName")
+                        val albumName = obj.optString("albumName")
                         if (preview.isNotBlank()) {
-                            list.add(PhotoItem(preview, download, fileName, album))
+                            list.add(
+                                PhotoItem(
+                                    previewUrl = preview,
+                                    downloadUrl = download,
+                                    fileName = fileName,
+                                    albumName = albumName,
+                                    thumbUrl = PhotoItem.toThumbUrl(preview)
+                                )
+                            )
                         }
                     }
-                    if (list.isEmpty()) return@post
+                    if (list.isEmpty()) return@execute
 
-                    galleryDialog?.dismiss()
-                    val dlg = GalleryViewerDialog(this@MainActivity, list, startIndex)
-                    galleryDialog = dlg
-                    dlg.show()
+                    mainHandler.post {
+                        galleryDialog?.dismiss()
+                        val safeEvent = eventId.ifBlank { PhotoApiClient.DEFAULT_EVENT_ID }
+                        val safeAlbum = album.ifBlank { "ALL" }
+                        val dlg = if (paginate) {
+                            GalleryViewerDialog(
+                                context = this@MainActivity,
+                                initialPhotos = list,
+                                startIndex = startIndex,
+                                totalCountOverride = maxOf(totalHint, list.size),
+                                onNeedMore = { currentCount, callback ->
+                                    PhotoApiClient.fetchPhotosPage(
+                                        context = this@MainActivity,
+                                        eventId = safeEvent,
+                                        album = safeAlbum,
+                                        offset = currentCount,
+                                        limit = PhotoApiClient.PAGE_LIMIT
+                                    ) { result ->
+                                        if (result == null) {
+                                            callback(emptyList(), totalHint)
+                                        } else {
+                                            callback(result.photos, result.total)
+                                        }
+                                    }
+                                }
+                            )
+                        } else {
+                            GalleryViewerDialog(this@MainActivity, list, startIndex)
+                        }
+                        galleryDialog = dlg
+                        dlg.show()
+                    }
                 } catch (_: Exception) {
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Could not open viewer",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    mainHandler.post {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Could not open viewer",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
             }
+        }
+
+        @JavascriptInterface
+        fun openAllGallery(eventId: String, album: String) {
+            mainHandler.post { openNativeAllGallery(eventId, album) }
         }
 
         @JavascriptInterface
