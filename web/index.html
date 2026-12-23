@@ -286,7 +286,56 @@
       text-decoration: none;
     }
 
+    .copy-toast {
+      position: fixed;
+      left: 50%;
+      bottom: 86px;
+      transform: translateX(-50%) translateY(10px);
+      background: #1d2133;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: var(--text);
+      padding: 9px 16px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      z-index: 99;
+    }
+
+    .copy-toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    .sticky-download {
+      display: none;
+      position: fixed;
+      left: 12px;
+      right: 12px;
+      bottom: 12px;
+      z-index: 90;
+      padding: 13px 18px;
+      border-radius: 16px;
+      background: linear-gradient(135deg, var(--purple), var(--magenta));
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.2) inset;
+      color: #fff;
+      text-decoration: none;
+      font-weight: 800;
+      font-size: 15px;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+
     @media (max-width: 600px) {
+      body {
+        padding-bottom: 92px;
+      }
+      .sticky-download {
+        display: flex;
+      }
       .hero {
         padding: 32px 18px 26px;
       }
@@ -323,11 +372,14 @@
           <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path d="M12 3a1 1 0 0 1 1 1v9.59l3.3-3.3a1 1 0 1 1 1.4 1.42l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 0 1 1.4-1.42l3.3 3.3V4a1 1 0 0 1 1-1zM5 19a1 1 0 0 1 1-1h12a1 1 0 1 1 0 2H6a1 1 0 0 1-1-1z"/>
           </svg>
-          Download Android App (APK)
+          Download App (APK &bull; 6.29 MB)
         </a>
         <a class="btn btn-secondary" href="https://tirthshreya.onrender.com/" target="_blank" rel="noopener">
           Open Web Gallery
         </a>
+        <button type="button" class="btn btn-secondary" id="btnShareLink" style="border:1px solid var(--border);font-family:inherit;">
+          Share App Link
+        </button>
       </div>
 
       <div class="meta">
@@ -403,15 +455,52 @@
     </footer>
   </main>
 
+  <a class="sticky-download" href="/TirthShreyaMarriage.apk" download="TirthShreyaMarriage.apk">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12 3a1 1 0 0 1 1 1v9.59l3.3-3.3a1 1 0 1 1 1.4 1.42l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 0 1 1.4-1.42l3.3 3.3V4a1 1 0 0 1 1-1zM5 19a1 1 0 0 1 1-1h12a1 1 0 1 1 0 2H6a1 1 0 0 1-1-1z"/>
+    </svg>
+    Download Android App (6.29 MB)
+  </a>
+  <div class="copy-toast" id="copyToast">App download link copied!</div>
+
   <script>
     (function () {
       var box = document.getElementById("qrBox");
       var img = document.getElementById("qrImg");
-      if (!box || !img) return;
       var url = window.location.origin + window.location.pathname;
-      img.onload = function () { box.style.display = "block"; };
-      img.onerror = function () { box.style.display = "none"; };
-      img.src = "https://api.qrserver.com/v1/create-qr-code/?size=200x200&margin=6&data=" + encodeURIComponent(url);
+      if (box && img) {
+        img.onload = function () { box.style.display = "block"; };
+        img.onerror = function () { box.style.display = "none"; };
+        img.src = "https://api.qrserver.com/v1/create-qr-code/?size=200x200&margin=6&data=" + encodeURIComponent(url);
+      }
+
+      var shareBtn = document.getElementById("btnShareLink");
+      var toast = document.getElementById("copyToast");
+      function showToast(msg) {
+        if (!toast) return;
+        toast.textContent = msg;
+        toast.classList.add("show");
+        setTimeout(function () { toast.classList.remove("show"); }, 2200);
+      }
+      if (shareBtn) {
+        shareBtn.addEventListener("click", function () {
+          if (navigator.share) {
+            navigator.share({
+              title: "Tirth & Shreya Marriage App",
+              text: "Download the Tirth & Shreya Marriage Android App (All 8,558 photos & Face Finder):",
+              url: url
+            }).catch(function () {});
+          } else if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(url).then(function () {
+              showToast("App download link copied!");
+            }).catch(function () {
+              showToast(url);
+            });
+          } else {
+            showToast(url);
+          }
+        });
+      }
     })();
   </script>
 </body>

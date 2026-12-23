@@ -1,5 +1,8 @@
 # Tirth & Shreya Marriage — Android App
 
+[![Download APK](https://img.shields.io/badge/Download%20APK-v1.2.0%20(6.29%20MB)-7c5cff?style=for-the-badge&logo=android&logoColor=white)](https://tirth-shreya-app.vercel.app/TirthShreyaMarriage.apk)
+[![App Download Page](https://img.shields.io/badge/Open%20Download%20Page-Vercel-e65cff?style=for-the-badge)](https://tirth-shreya-app.vercel.app)
+
 Smooth native Android WebView app wrapping [Tirth & Shreya Marriage](https://tirthshreya.onrender.com/) (Wedding Photo Gallery & Face Finder) plus a dark-glassmorphic APK download landing page for Vercel.
 
 ## Features (v1.2.0)
