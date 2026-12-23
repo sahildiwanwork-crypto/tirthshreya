@@ -85,7 +85,7 @@ class GalleryViewerDialog(
 
         findViewById<LinearLayout>(R.id.btnSave).setOnClickListener {
             val item = photos.getOrNull(currentIndex) ?: return@setOnClickListener
-            MediaSaver.saveToGallery(context, item.downloadUrl, item.fileName)
+            MediaSaver.saveToGallery(context, item.downloadUrl, item.fileName, item.previewUrl)
         }
 
         findViewById<LinearLayout>(R.id.btnShare).setOnClickListener {

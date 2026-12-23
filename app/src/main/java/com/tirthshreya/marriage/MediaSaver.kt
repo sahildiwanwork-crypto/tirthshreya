@@ -19,17 +19,36 @@ import java.net.URL
 import java.util.concurrent.Executors
 
 object MediaSaver {
-    private val executor = Executors.newSingleThreadExecutor()
+    private val executor = Executors.newFixedThreadPool(2)
     private val mainHandler = Handler(Looper.getMainLooper())
     private const val GALLERY_FOLDER = "TirthShreya"
 
-    fun saveToGallery(context: Context, url: String, rawFileName: String) {
+    fun saveToGallery(
+        context: Context,
+        primaryUrl: String,
+        rawFileName: String,
+        fallbackUrl: String? = null
+    ) {
         val appContext = context.applicationContext
         val fileName = sanitizeFileName(rawFileName)
-        toast(appContext, appContext.getString(R.string.saving_photo))
+        toast(appContext, "Saving $fileName…")
 
         executor.execute {
-            val bytes = downloadWithCookies(url)
+            // Try primary full-res download URL; fall back cleanly to cached preview or preview URL
+            var bytes = downloadWithCookies(primaryUrl)
+            if (bytes == null || bytes.isEmpty()) {
+                bytes = if (!fallbackUrl.isNullOrBlank() && fallbackUrl != primaryUrl) {
+                    val cached = ImageLoader.getOrDownloadDiskFile(appContext, fallbackUrl)
+                    if (cached != null && cached.exists() && cached.length() > 0L) {
+                        try { cached.readBytes() } catch (_: Exception) { null }
+                    } else {
+                        downloadWithCookies(fallbackUrl)
+                    }
+                } else {
+                    null
+                }
+            }
+
             if (bytes == null || bytes.isEmpty()) {
                 toast(appContext, appContext.getString(R.string.save_failed))
                 return@execute
@@ -62,7 +81,13 @@ object MediaSaver {
                         GALLERY_FOLDER
                     )
                     if (!dir.exists()) dir.mkdirs()
-                    val out = File(dir, fileName)
+                    var out = File(dir, fileName)
+                    if (out.exists()) {
+                        val dot = fileName.lastIndexOf('.')
+                        val base = if (dot > 0) fileName.substring(0, dot) else fileName
+                        val ext = if (dot > 0) fileName.substring(dot) else ".jpg"
+                        out = File(dir, "${base}_${System.currentTimeMillis() % 10000}$ext")
+                    }
                     FileOutputStream(out).use { it.write(bytes) }
                     MediaScannerConnection.scanFile(
                         appContext,
@@ -77,7 +102,7 @@ object MediaSaver {
             }
 
             if (ok) {
-                toast(appContext, appContext.getString(R.string.saved_to_gallery))
+                toast(appContext, "Saved $fileName to Gallery!")
             } else {
                 toast(appContext, appContext.getString(R.string.save_failed))
             }
@@ -95,7 +120,6 @@ object MediaSaver {
             val outFile = File(sharedDir, fileName)
 
             val saved = try {
-                // Prefer already cached preview for instant share; fall back to download URL
                 val cachedFile = ImageLoader.getOrDownloadDiskFile(appContext, photo.previewUrl)
                 if (cachedFile != null && cachedFile.exists() && cachedFile.length() > 0L) {
                     cachedFile.copyTo(outFile, overwrite = true)

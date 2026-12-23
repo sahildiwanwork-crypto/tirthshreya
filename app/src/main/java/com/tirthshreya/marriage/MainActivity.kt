@@ -374,13 +374,14 @@ class MainActivity : AppCompatActivity() {
               if (window.__tsAppEnhanced) return;
               window.__tsAppEnhanced = true;
 
-              // 1. Reduce GPU blur overhead & add content-visibility for smooth scrolling
+              // 1. Reduce GPU blur overhead, show full uncropped photos & smooth scrolling
               var style = document.createElement('style');
               style.textContent = [
-                'html, body { -webkit-tap-highlight-color: transparent; overscroll-behavior-y: contain; padding-bottom: 72px !important; }',
+                'html, body { -webkit-tap-highlight-color: transparent; overscroll-behavior-y: contain; padding-bottom: 78px !important; }',
                 '.card { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; background: rgba(20, 23, 36, 0.92) !important; }',
                 '.photo-card { content-visibility: auto; contain-intrinsic-size: 230px; will-change: auto; transform: translateZ(0); }',
-                '.photo-wrap img { transition: opacity 0.2s ease; }',
+                '.photo-wrap { background: #111420 !important; aspect-ratio: 4 / 3 !important; display: flex !important; align-items: center !important; justify-content: center !important; }',
+                '.photo-wrap img { width: 100% !important; height: 100% !important; object-fit: contain !important; transition: opacity 0.2s ease; }',
                 'button, a, .filter-pill { touch-action: manipulation; }'
               ].join('\n');
               document.head.appendChild(style);
@@ -539,16 +540,23 @@ class MainActivity : AppCompatActivity() {
                 }
               };
 
-              // 5. Route "Save" links directly to Phone Gallery (Pictures/TirthShreya)
+              // 5. Route footer "Save" links directly to Phone Gallery with w1600 fallback
               document.addEventListener('click', function(e) {
                 var a = e.target.closest && e.target.closest('a[href*="/api/v1/drive/download/"], a[download]');
                 if (!a) return;
                 var href = a.getAttribute('href');
                 if (!href) return;
-                if (window.AndroidBridge && typeof window.AndroidBridge.downloadPhoto === 'function') {
+                var card = a.closest && a.closest('.photo-card');
+                var img = card ? (card.querySelector('.photo-wrap img') || card.querySelector('img')) : null;
+                var fallback = img ? absUrl(img.dataset.tsFull || img.getAttribute('src') || '') : '';
+                var fileName = a.getAttribute('download') || (img && img.getAttribute('alt')) || 'TS_photo.jpg';
+                if (window.AndroidBridge && typeof window.AndroidBridge.downloadPhotoWithFallback === 'function') {
                   e.preventDefault();
                   e.stopPropagation();
-                  var fileName = a.getAttribute('download') || 'TS_photo.jpg';
+                  window.AndroidBridge.downloadPhotoWithFallback(absUrl(href), fallback, fileName);
+                } else if (window.AndroidBridge && typeof window.AndroidBridge.downloadPhoto === 'function') {
+                  e.preventDefault();
+                  e.stopPropagation();
                   window.AndroidBridge.downloadPhoto(absUrl(href), fileName);
                 }
               }, true);
@@ -645,6 +653,18 @@ class MainActivity : AppCompatActivity() {
         fun downloadPhoto(url: String, fileName: String) {
             mainHandler.post {
                 MediaSaver.saveToGallery(this@MainActivity, url, fileName)
+            }
+        }
+
+        @JavascriptInterface
+        fun downloadPhotoWithFallback(url: String, fallbackUrl: String, fileName: String) {
+            mainHandler.post {
+                MediaSaver.saveToGallery(
+                    this@MainActivity,
+                    primaryUrl = url,
+                    rawFileName = fileName,
+                    fallbackUrl = fallbackUrl.takeIf { it.isNotBlank() }
+                )
             }
         }
     }

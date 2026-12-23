@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -74,10 +75,11 @@ class NativeGalleryActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.btnRetryLoad).setOnClickListener { loadAlbum(activeAlbum) }
         btnScrollTop.setOnClickListener { recyclerView.smoothScrollToPosition(0) }
 
-        val gridLayoutManager = GridLayoutManager(this, 3)
+        // 2-column grid with uncropped fitCenter photo frames + footer Save button on every card
+        val gridLayoutManager = GridLayoutManager(this, 2)
         recyclerView.layoutManager = gridLayoutManager
-        recyclerView.setHasFixedSize(true)
-        recyclerView.setItemViewCacheSize(24)
+        recyclerView.setHasFixedSize(false)
+        recyclerView.setItemViewCacheSize(20)
         adapter = PhotoGridAdapter()
         recyclerView.adapter = adapter
 
@@ -86,10 +88,10 @@ class NativeGalleryActivity : AppCompatActivity() {
                 super.onScrolled(rv, dx, dy)
                 val firstVisible = gridLayoutManager.findFirstVisibleItemPosition()
                 val lastVisible = gridLayoutManager.findLastVisibleItemPosition()
-                btnScrollTop.visibility = if (firstVisible > 18) View.VISIBLE else View.GONE
+                btnScrollTop.visibility = if (firstVisible > 10) View.VISIBLE else View.GONE
 
-                // Prefetch next batch automatically well before the bottom
-                if (!isLoading && !reachedEnd && lastVisible >= photos.size - 30) {
+                // Auto-load next batch seamlessly well before reaching the bottom
+                if (!isLoading && !reachedEnd && lastVisible >= photos.size - 24) {
                     loadNextPage()
                 }
             }
@@ -112,7 +114,7 @@ class NativeGalleryActivity : AppCompatActivity() {
         loadingMorePill.visibility = View.GONE
         btnScrollTop.visibility = View.GONE
 
-        tvGalleryTitle.text = if (album == "ALL") "All Wedding Photos" else album
+        tvGalleryTitle.text = if (album == "ALL") "All Wedding Photos" else album.replace("  ", " ")
         tvGalleryCount.text = "Loading photos…"
         rebuildFolderChips()
 
@@ -220,9 +222,9 @@ class NativeGalleryActivity : AppCompatActivity() {
     private fun updateCountText() {
         val total = maxOf(totalServerPhotos, photos.size)
         tvGalleryCount.text = if (photos.size < total) {
-            "Loaded ${photos.size} of $total photos • scroll for more"
+            "Showing ${photos.size} / $total photos • scroll to load all"
         } else {
-            "$total photos"
+            "All $total photos loaded"
         }
     }
 
@@ -281,8 +283,12 @@ class NativeGalleryActivity : AppCompatActivity() {
     }
 
     private inner class GridHolder(view: View) : RecyclerView.ViewHolder(view) {
+        val thumbContainer: FrameLayout = view.findViewById(R.id.thumbContainer)
         val thumb: ImageView = view.findViewById(R.id.gridThumb)
+        val spinner: ProgressBar = view.findViewById(R.id.thumbSpinner)
+        val retryBtn: TextView = view.findViewById(R.id.thumbRetry)
         val albumTag: TextView = view.findViewById(R.id.gridAlbumTag)
+        val btnSave: LinearLayout = view.findViewById(R.id.btnCardSave)
     }
 
     private inner class PhotoGridAdapter : RecyclerView.Adapter<GridHolder>() {
@@ -297,32 +303,63 @@ class NativeGalleryActivity : AppCompatActivity() {
         override fun onBindViewHolder(holder: GridHolder, position: Int) {
             val item = photos[position]
             holder.thumb.tag = item.thumbUrl
-
-            if (activeAlbum == "ALL" && item.albumName.isNotBlank()) {
-                holder.albumTag.visibility = View.VISIBLE
-                holder.albumTag.text = item.albumName.replace("  ", " ")
+            holder.albumTag.text = if (item.albumName.isNotBlank()) {
+                item.albumName.replace("  ", " ")
             } else {
-                holder.albumTag.visibility = View.GONE
+                item.fileName
             }
 
-            val cached = ImageLoader.getCachedBitmap(item.thumbUrl, ImageLoader.MAX_DIM_THUMB)
-            if (cached != null && !cached.isRecycled) {
-                holder.thumb.setImageBitmap(cached)
-            } else {
+            fun loadThumb(urlToTry: String, isFallback: Boolean) {
+                val maxDim = if (isFallback) ImageLoader.MAX_DIM_FULL else ImageLoader.MAX_DIM_THUMB
+                val cached = ImageLoader.getCachedBitmap(urlToTry, maxDim)
+                if (cached != null && !cached.isRecycled) {
+                    holder.spinner.visibility = View.GONE
+                    holder.retryBtn.visibility = View.GONE
+                    holder.thumb.setImageBitmap(cached)
+                    return
+                }
+
                 holder.thumb.setImageDrawable(null)
-                ImageLoader.load(this@NativeGalleryActivity, item.thumbUrl, ImageLoader.MAX_DIM_THUMB) { bm ->
+                holder.spinner.visibility = View.VISIBLE
+                holder.retryBtn.visibility = View.GONE
+
+                ImageLoader.load(this@NativeGalleryActivity, urlToTry, maxDim) { bm ->
                     if (holder.thumb.tag != item.thumbUrl) return@load
                     if (bm != null && !bm.isRecycled) {
+                        holder.spinner.visibility = View.GONE
+                        holder.retryBtn.visibility = View.GONE
                         holder.thumb.setImageBitmap(bm)
+                    } else if (!isFallback && item.previewUrl != urlToTry) {
+                        // Automatically fall back from w400 to w1600
+                        loadThumb(item.previewUrl, true)
+                    } else {
+                        holder.spinner.visibility = View.GONE
+                        holder.retryBtn.visibility = View.VISIBLE
                     }
                 }
             }
 
-            holder.itemView.setOnClickListener {
+            loadThumb(item.thumbUrl, false)
+
+            holder.retryBtn.setOnClickListener {
+                loadThumb(item.previewUrl, true)
+            }
+
+            holder.thumbContainer.setOnClickListener {
                 val adapterPos = holder.bindingAdapterPosition
                 if (adapterPos != RecyclerView.NO_POSITION) {
                     openViewerAt(adapterPos)
                 }
+            }
+
+            // Working footer Save button on every single photo card (with w1600 fallback!)
+            holder.btnSave.setOnClickListener {
+                MediaSaver.saveToGallery(
+                    context = this@NativeGalleryActivity,
+                    primaryUrl = item.downloadUrl,
+                    rawFileName = item.fileName,
+                    fallbackUrl = item.previewUrl
+                )
             }
         }
     }
