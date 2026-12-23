@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_dark">#FF0B0D14</color>
+    <color name="bg_card">#FF151824</color>
+    <color name="accent_purple">#FF7C5CFF</color>
+    <color name="accent_magenta">#FFE65CFF</color>
+    <color name="text_primary">#FFF5F7FF</color>
+    <color name="text_muted">#FF9AA3BA</color>
+    <color name="glass_fill">#24FFFFFF</color>
+    <color name="glass_border">#33FFFFFF</color>
+    <color name="viewer_bg">#FF05060A</color>
+    <color name="viewer_bar">#CC0B0D14</color>
+</resources>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tirth &amp; Shreya</string>
+    <string name="app_full_title">Tirth &amp; Shreya Marriage</string>
+    <string name="app_subtitle">Wedding Photo Gallery &amp; Face Finder</string>
+    <string name="loading_default">Loading wedding gallery…</string>
+    <string name="loading_wakeup">Waking up server, almost ready…</string>
+    <string name="offline_title">No Connection</string>
+    <string name="offline_desc">Could not reach the wedding gallery. Please check your internet and try again.</string>
+    <string name="retry">Try Again</string>
+    <string name="save">Save</string>
+    <string name="share">Share</string>
+    <string name="close">Close</string>
+    <string name="rotate">Rotate</string>
+    <string name="saving_photo">Saving photo to Gallery…</string>
+    <string name="saved_to_gallery">Saved to Gallery (Pictures/TirthShreya)</string>
+    <string name="save_failed">Could not save photo. Please try again.</string>
+    <string name="camera_permission_needed">Camera permission is needed to take a live selfie.</string>
+    <string name="preparing_share">Preparing photo to share…</string>
+</resources>

@@ -1,0 +1,24 @@
+# Gradle / Android build outputs
+.gradle/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.iml
+.idea/
+local.properties
+*.jks
+*.keystore
+
+# Vercel
+.vercel/
+web/.vercel/
+.env
+.env.*
+web/.env
+web/.env.*
+
+# OS files
+.DS_Store
+Thumbs.db
